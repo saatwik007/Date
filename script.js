@@ -25,13 +25,14 @@ const ctx = CONFETTI_CANVAS.getContext("2d");
 let yourName = "";
 let noLevel = 0;
 
-// --- love meter + chaos mode ---
+// --- Love meter + chaos mode ---
 let love = 0; // 0..100
 let loveTimer = null;
 let cheatBuffer = "";
 
-// --- New: quiz state ---
-let quiz = null; // { current, answers: {key:value} }
+// NEW: timers for rage mode auto-stop + YES animation lock
+let rageStopTimer = null;
+let yesAnimating = false;
 
 const taunts = [
   "Hmm… interesting choice.",
@@ -63,6 +64,7 @@ function resizeCanvas(){
 window.addEventListener("resize", resizeCanvas);
 
 function ensureAskExtras(){
+  // Insert Love Meter + Modal into the Ask screen once.
   if (!document.getElementById("loveMeter")){
     const meter = document.createElement("div");
     meter.className = "meter";
@@ -73,7 +75,7 @@ function ensureAskExtras(){
         <div class="meterPct" id="lovePct">0%</div>
       </div>
       <div class="bar"><span id="loveBar"></span></div>
-      <div class="tiny">Hover YES to charge it. Try typing <b>LOVE</b> 👀</div>
+      <div class="tiny">Hover YES to charge it. Clicking YES will instantly max it 😄</div>
     `;
     ask.appendChild(meter);
   }
@@ -103,45 +105,6 @@ function ensureAskExtras(){
   }
 }
 
-function ensureWinQuizUI(){
-  if (document.getElementById("quizRoot")) return;
-
-  const root = document.createElement("div");
-  root.id = "quizRoot";
-  root.innerHTML = `
-    <div class="quiz">
-      <h3 class="quizTitle">Quick Date Planning Quiz</h3>
-      <p class="sub" id="quizSubtitle">Answer 5 questions and I’ll generate our plan.</p>
-
-      <div id="quizQuestion"></div>
-      <div id="quizOptions" class="quizOptions"></div>
-
-      <div class="quizNav">
-        <button class="btn" id="quizBack" type="button">Back</button>
-        <button class="btn primary" id="quizNext" type="button">Next</button>
-      </div>
-
-      <div class="quizDone" id="quizDone" style="display:none;">
-        <h3>Plan generated ✅</h3>
-        <pre class="quizSummary" id="quizSummary"></pre>
-
-        <div class="quizEmail">
-          <label class="label" for="notifyEmail">Email to send the plan to (optional)</label>
-          <input class="input" id="notifyEmail" type="email" placeholder="name@example.com" />
-          <button class="btn primary" id="sendEmailBtn" type="button">Send me this plan</button>
-          <p class="tiny" id="sendStatus"></p>
-        </div>
-      </div>
-    </div>
-  `;
-  // Put it near the top of the win screen (before vibes)
-  win.insertBefore(root, win.querySelector(".vibes"));
-
-  document.getElementById("quizBack").addEventListener("click", quizBack);
-  document.getElementById("quizNext").addEventListener("click", quizNext);
-  document.getElementById("sendEmailBtn").addEventListener("click", sendPlanEmail);
-}
-
 function setLove(v){
   love = Math.max(0, Math.min(100, v));
   const bar = document.getElementById("loveBar");
@@ -150,8 +113,8 @@ function setLove(v){
   if (pct) pct.textContent = `${Math.round(love)}%`;
 
   if (love >= 100){
-    taunt.textContent = "Love Meter maxed. Clicking YES is basically destiny now.";
-    yesBtn.textContent = "YES (DESTINY)";
+    taunt.textContent = "Love Meter maxed. OKAYYYYY ✅";
+    yesBtn.textContent = "YES (LOCKED)";
   } else {
     yesBtn.textContent = "YES";
   }
@@ -163,6 +126,19 @@ function pulseParty(on){
 
 function shakeCard(on){
   document.querySelector(".card").classList.toggle("shake", !!on);
+}
+
+/** NEW: stop rage mode after 5 seconds (resets timer if triggered again) */
+function startRageMode(){
+  pulseParty(true);
+  shakeCard(true);
+
+  if (rageStopTimer) clearTimeout(rageStopTimer);
+  rageStopTimer = setTimeout(() => {
+    shakeCard(false);
+    pulseParty(false);
+    rageStopTimer = null;
+  }, 5000);
 }
 
 function start(){
@@ -177,6 +153,10 @@ function start(){
 
   noLevel = 0;
   setLove(0);
+
+  // reset rage mode/timers
+  if (rageStopTimer) clearTimeout(rageStopTimer);
+  rageStopTimer = null;
   pulseParty(false);
   shakeCard(false);
 
@@ -199,10 +179,12 @@ function showModal(){
 function dodgeNo(){
   noLevel++;
   taunt.textContent = taunts[Math.min(noLevel - 1, taunts.length - 1)];
-  if (noLevel >= 3) pulseParty(true);
-  if (noLevel >= 4) shakeCard(true);
+
+  // Rage mode: start shaking + hue shift, but auto-stop after 5 seconds
+  if (noLevel >= 4) startRageMode();
   if (noLevel === 5) showModal();
 
+  // Make NO flee around the card area
   const card = document.querySelector(".card");
   const cardRect = card.getBoundingClientRect();
   const rowRect = btnRow.getBoundingClientRect();
@@ -212,6 +194,7 @@ function dodgeNo(){
   const maxY = cardRect.height - noBtn.offsetHeight - padding;
 
   noBtn.style.position = "absolute";
+
   const x = Math.max(padding, Math.min(maxX, Math.random() * cardRect.width));
   const y = Math.max(rowRect.top - cardRect.top, Math.min(maxY, Math.random() * cardRect.height));
 
@@ -229,169 +212,46 @@ function winScreen(){
   vibePicked.textContent = "";
   resizeCanvas();
   launchConfetti(160);
-
-  ensureWinQuizUI();
-  startQuiz();
 }
 
-/* -------------------- QUIZ -------------------- */
+/** NEW: on YES click, animate Love Meter to 100% then go to next screen */
+async function yesClickFlow(){
+  if (yesAnimating) return;
+  yesAnimating = true;
 
-const QUIZ_QUESTIONS = [
-  {
-    key: "day",
-    title: "When should our date happen?",
-    options: ["This weekend", "Weeknight", "Next week", "Surprise me"]
-  },
-  {
-    key: "start",
-    title: "How should we start?",
-    options: ["Coffee", "Boba", "Dinner", "Snack-run"]
-  },
-  {
-    key: "activity",
-    title: "Main activity:",
-    options: ["Arcade", "Movies", "Mini-golf", "Museum", "Walk + talk"]
-  },
-  {
-    key: "energy",
-    title: "Energy level:",
-    options: ["Chill + cozy", "Fun + loud", "Romantic", "Chaotic (respectfully)"]
-  },
-  {
-    key: "end",
-    title: "How should we end the date?",
-    options: ["Dessert", "Sunset view", "More games", "Second secret stop"]
-  }
-];
+  // stop hover charging, then force a "fill-up" animation
+  stopCharging();
 
-function startQuiz(){
-  quiz = { current: 0, answers: {} };
-  document.getElementById("quizDone").style.display = "none";
-  document.getElementById("quizBack").disabled = true;
-  document.getElementById("quizNext").textContent = "Next";
-  renderQuiz();
-}
+  // If the meter isn't on the screen yet (edge case), create it.
+  ensureAskExtras();
 
-function renderQuiz(){
-  const q = QUIZ_QUESTIONS[quiz.current];
-  const qEl = document.getElementById("quizQuestion");
-  const opts = document.getElementById("quizOptions");
+  // Smoothly ramp to 100 over ~900ms
+  const startLove = love;
+  const durationMs = 900;
+  const startTime = performance.now();
 
-  qEl.innerHTML = `<h4 style="margin:10px 0 8px;">${q.title}</h4>`;
-  opts.innerHTML = "";
+  taunt.textContent = "Processing YES... charging Love Meter 💗";
 
-  q.options.forEach(opt => {
-    const btn = document.createElement("button");
-    btn.className = "pill";
-    btn.type = "button";
-    btn.textContent = opt;
+  function step(now){
+    const t = Math.min(1, (now - startTime) / durationMs);
+    const eased = 1 - Math.pow(1 - t, 3); // easeOutCubic
+    setLove(startLove + (100 - startLove) * eased);
 
-    const selected = quiz.answers[q.key] === opt;
-    if (selected) btn.style.borderColor = "var(--primary)";
-
-    btn.addEventListener("click", () => {
-      quiz.answers[q.key] = opt;
-      renderQuiz();
-    });
-
-    opts.appendChild(btn);
-  });
-
-  document.getElementById("quizBack").disabled = quiz.current === 0;
-  document.getElementById("quizNext").textContent =
-    quiz.current === QUIZ_QUESTIONS.length - 1 ? "Finish" : "Next";
-}
-
-function quizNext(){
-  const q = QUIZ_QUESTIONS[quiz.current];
-  if (!quiz.answers[q.key]){
-    taunt.textContent = "Pick an option first 😄";
-    return;
-  }
-
-  if (quiz.current < QUIZ_QUESTIONS.length - 1){
-    quiz.current++;
-    renderQuiz();
-  } else {
-    finishQuiz();
-  }
-}
-
-function quizBack(){
-  if (quiz.current > 0){
-    quiz.current--;
-    renderQuiz();
-  }
-}
-
-function buildPlanSummary(){
-  const a = quiz.answers;
-  return [
-    `From: ${yourName}`,
-    `Date timing: ${a.day}`,
-    `Start: ${a.start}`,
-    `Main activity: ${a.activity}`,
-    `Energy: ${a.energy}`,
-    `Ending: ${a.end}`,
-    "",
-    "Reply with: ✅ YES + a time that works"
-  ].join("\n");
-}
-
-function finishQuiz(){
-  const summary = buildPlanSummary();
-  document.getElementById("quizDone").style.display = "block";
-  document.getElementById("quizSummary").textContent = summary;
-  taunt.textContent = "Plan created. This is officially cute.";
-}
-
-/* -------------------- EMAIL SENDING (needs backend) -------------------- */
-
-// You will replace this with your deployed endpoint (see section below)
-const EMAIL_ENDPOINT_URL = ""; // e.g. "https://your-netlify-site.netlify.app/.netlify/functions/send-plan"
-
-async function sendPlanEmail(){
-  const email = document.getElementById("notifyEmail").value.trim();
-  const status = document.getElementById("sendStatus");
-  status.textContent = "";
-
-  if (!email){
-    status.textContent = "Add an email address first (or skip).";
-    return;
-  }
-
-  if (!EMAIL_ENDPOINT_URL){
-    status.textContent = "Email endpoint not configured yet. (We need a backend/service.)";
-    return;
-  }
-
-  const payload = {
-    to: email,
-    subject: "Your Valentine Date Plan 💌",
-    planText: buildPlanSummary()
-  };
-
-  try{
-    status.textContent = "Sending...";
-    const res = await fetch(EMAIL_ENDPOINT_URL, {
-      method: "POST",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify(payload)
-    });
-
-    if (!res.ok){
-      const text = await res.text();
-      throw new Error(text || `HTTP ${res.status}`);
+    if (t < 1){
+      requestAnimationFrame(step);
+    } else {
+      // tiny pause so they see 100%
+      setTimeout(() => {
+        yesAnimating = false;
+        winScreen();
+      }, 250);
     }
-
-    status.textContent = "Sent! Check your inbox (and spam just in case).";
-  } catch (err){
-    status.textContent = `Send failed: ${err.message}`;
   }
+
+  requestAnimationFrame(step);
 }
 
-/* -------------------- Love meter behavior -------------------- */
-
+// Love meter behavior (hover)
 function startCharging(){
   if (loveTimer) return;
   loveTimer = setInterval(() => setLove(love + 2.5), 60);
@@ -403,14 +263,13 @@ function stopCharging(){
   }
 }
 
-/* -------------------- Events -------------------- */
-
 restartBtn.addEventListener("click", () => show(setup));
 startBtn.addEventListener("click", start);
 yourNameInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") start();
 });
 
+// Load saved name if present
 const saved = localStorage.getItem("val_your_name");
 if (saved) yourNameInput.value = saved;
 
@@ -419,7 +278,9 @@ noBtn.addEventListener("click", dodgeNo);
 
 yesBtn.addEventListener("mouseenter", startCharging);
 yesBtn.addEventListener("mouseleave", stopCharging);
-yesBtn.addEventListener("click", winScreen);
+
+// IMPORTANT CHANGE: YES now runs the animated flow
+yesBtn.addEventListener("click", yesClickFlow);
 
 vibeButtons.forEach(btn => {
   btn.addEventListener("click", () => {
@@ -428,17 +289,18 @@ vibeButtons.forEach(btn => {
   });
 });
 
+// Secret cheat code: type LOVE anywhere
 window.addEventListener("keydown", (e) => {
   if (e.key.length !== 1) return;
   cheatBuffer = (cheatBuffer + e.key).toUpperCase().slice(-10);
   if (cheatBuffer.endsWith("LOVE")){
     taunt.textContent = "CHEAT CODE ACCEPTED. Skipping straight to YES 😤❤️";
+    setLove(100);
     winScreen();
   }
 });
 
-/* -------------------- Tiny confetti -------------------- */
-
+/* Tiny confetti */
 function launchConfetti(count = 100){
   const rect = CONFETTI_CANVAS.getBoundingClientRect();
   const W = rect.width, H = rect.height;
@@ -478,7 +340,3 @@ function launchConfetti(count = 100){
   }
   tick();
 }
-
-const EMAILJS_PUBLIC_KEY = "PASTE_YOUR_EMAILJS_PUBLIC_KEY_HERE"; // do NOT commit if you don't want it visible
-const EMAILJS_SERVICE_ID = "service_cgj4dwu";
-const EMAILJS_TEMPLATE_ID = "template_14sphei";
