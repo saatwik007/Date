@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Valentine Mission</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="card">
+    <section id="screen-setup" class="screen active">
+      <h1>Be My Valentine?</h1>
+      <p class="sub">Enter your name to start the mission.</p>
+
+      <label class="label" for="yourName">Your name</label>
+      <input id="yourName" class="input" type="text" placeholder="e.g., Sam" autocomplete="name" />
+
+      <button id="startBtn" class="btn primary">Start</button>
+      <p class="tiny">Tip: this will personalize the question.</p>
+    </section>
+
+    <section id="screen-ask" class="screen">
+      <h2 id="questionText">Will you be my Valentine?</h2>
+      <p id="fromText" class="sub"></p>
+
+      <div class="btnRow" id="btnRow">
+        <button id="yesBtn" class="btn primary">YES</button>
+        <button id="noBtn" class="btn danger">NO</button>
+      </div>
+
+      <p id="taunt" class="taunt"></p>
+    </section>
+
+    <section id="screen-win" class="screen">
+      <h2>Mission Accepted.</h2>
+      <p class="sub" id="winText"></p>
+
+      <!-- <div class="vibes">
+        <button class="pill" data-vibe="Coffee ☕">Coffee ☕</button>
+        <button class="pill" data-vibe="Arcade 🕹️">Arcade 🕹️</button>
+        <button class="pill" data-vibe="Movies 🎬">Movies 🎬</button>
+        <button class="pill" data-vibe="Picnic 🧺">Picnic 🧺</button>
+        <button  class="pill" data-vibe="Surprise 🎁">Surprise 🎁</button>
+      </div>    -->
+
+      <p class="tiny" id="vibePicked"></p>
+
+      <button id="restartBtn" class="btn">Run it back</button>
+      <canvas id="confetti"></canvas>
+    </section>
+  </main>
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
